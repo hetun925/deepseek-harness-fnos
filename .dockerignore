@@ -1,0 +1,6 @@
+**
+!docker/
+!docker/fnos/
+!docker/fnos/start.sh
+!docker/fnos/entrypoint.mjs
+!docker/fnos/healthcheck.mjs

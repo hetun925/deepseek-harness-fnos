@@ -1,5 +1,7 @@
 # DeepSeek Harness
 
+> 飞牛 Docker 版入口：[使用说明](README.fnos.md) · [English](docker/fnos/README.md)。镜像安装固定 npm 发布版，不编译本仓库的 monorepo。
+
 [English](README.md) | 中文
 
 DeepSeek Harness（`dsh`）是由 [DeepSeek AI](https://deepseek.com) 开发的开源 agent harness（智能体框架）。

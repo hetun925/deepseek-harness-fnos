@@ -1,0 +1,98 @@
+name: fnOS Docker
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [fnos-docker]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - compose*.yaml
+      - .env.example
+      - docker/fnos/**
+      - .github/workflows/fnos-docker.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fnos-docker-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and test (${{ matrix.arch }})
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - name: Validate entrypoint and Compose
+        env:
+          DSH_PUBLIC_URL: http://localhost:3080
+        run: |
+          node --test docker/fnos/runtime.test.mjs
+          sh -n docker/fnos/start.sh
+          docker compose config --quiet
+          docker compose -f compose.yaml -f compose.build.yaml config --quiet
+      - uses: docker/setup-buildx-action@v3
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          platforms: linux/${{ matrix.arch }}
+          tags: fnos-test:${{ matrix.arch }}
+          cache-from: type=gha,scope=fnos-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=fnos-${{ matrix.arch }}
+      - name: Test actual image, HTTP, health and persistent files
+        run: node docker/fnos/smoke.mjs fnos-test:${{ matrix.arch }}
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push tested architecture
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker tag "fnos-test:${ARCH}" "${image}:sha-${GITHUB_SHA}-${ARCH}"
+          docker push "${image}:sha-${GITHUB_SHA}-${ARCH}"
+
+  publish:
+    name: Publish multi-platform image
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish latest and source tag
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker buildx imagetools create \
+            --tag "${image}:latest" \
+            --tag "${image}:sha-${GITHUB_SHA}" \
+            "${image}:sha-${GITHUB_SHA}-amd64" \
+            "${image}:sha-${GITHUB_SHA}-arm64"
+          docker buildx imagetools inspect "${image}:latest"

@@ -1,0 +1,8 @@
+services:
+  deepseek-harness:
+    image: deepseek-harness-fnos:local
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        DSH_VERSION: ${DSH_VERSION:-0.4.0-rc.1}

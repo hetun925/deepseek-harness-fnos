@@ -1,5 +1,7 @@
 # DeepSeek Harness
 
+> fnOS Docker fork: [English guide](docker/fnos/README.md) · [飞牛 Docker 使用说明](README.fnos.md). The image installs a pinned npm release; it does not compile this monorepo.
+
 English | [中文](README.zh.md)
 
 DeepSeek Harness (`dsh`) is an open-source agent harness developed by [DeepSeek AI](https://deepseek.com).
