@@ -1,0 +1,48 @@
+# deepseek-harness + ds-auth 登录外壳示例
+# 应用不映射端口，只在 compose 网络内；对外端口由 ds-auth 提供，局域网/公网都先过登录。
+services:
+  deepseek-harness:
+    image: ghcr.io/hetun925/deepseek-harness-fnos:latest
+    container_name: deepseek-harness
+    restart: unless-stopped
+    init: true
+    # 不要给应用映射 ports，否则可绕过登录层
+    environment:
+      DEEPSEEK_API_KEY: "填你自己的"
+      DEEPSEEK_BASE_URL: "https://api.deepseek.com"
+      DSH_PUBLIC_URL: "https://ds.example.com"
+      DSH_PORT: "3080"
+      DSH_TRUSTED_HOSTS: "ds.example.com,192.168.50.15"
+      PUID: "1000"
+      PGID: "1000"
+      TZ: "Asia/Shanghai"
+    volumes:
+      - ./data:/data
+      - ./workspace:/workspace
+    stop_grace_period: 20s
+    security_opt:
+      - no-new-privileges:true
+
+  ds-auth:
+    build: ./auth-shell
+    image: ds-auth:local
+    container_name: ds-auth
+    restart: unless-stopped
+    depends_on:
+      - deepseek-harness
+    ports:
+      - "33080:3080"
+    environment:
+      AUTH_PORT: "3080"
+      UPSTREAM_HOST: "deepseek-harness"
+      UPSTREAM_PORT: "3080"
+      AUTH_DATA_DIR: "/auth-data"
+    volumes:
+      - ./auth-data:/auth-data
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
