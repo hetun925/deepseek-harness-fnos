@@ -6,6 +6,9 @@ services:
     container_name: deepseek-harness
     restart: unless-stopped
     init: true
+    # 入口包装：捕获上游启动 token 写到共享卷，供 ds-auth 登录后服务端换 cookie，
+    # 免去应用自带「连接到此 Host」token 页；token 不进浏览器
+    entrypoint: ["python3", "/opt/ds-auth/app-entrypoint.py"]
     # 不要给应用映射 ports，否则可绕过登录层
     environment:
       DEEPSEEK_API_KEY: "填你自己的"
@@ -18,7 +21,12 @@ services:
       TZ: "Asia/Shanghai"
     volumes:
       - ./data:/data
+      # .dsh 用命名卷：fnOS 绑定目录 ACL 会把 .credentials.yaml 权限重置为 705，
+      # 上游凭据插件拒绝加载、浏览器登录 503；命名卷不受 ACL 影响
+      - dsh-home:/data/.dsh
       - ./workspace:/workspace
+      - ./auth-data:/auth-data
+      - ./auth-shell/app-entrypoint.py:/opt/ds-auth/app-entrypoint.py:ro
     stop_grace_period: 20s
     security_opt:
       - no-new-privileges:true
@@ -46,3 +54,6 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+volumes:
+  dsh-home:

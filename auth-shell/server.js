@@ -12,6 +12,7 @@ const PORT = parseInt(process.env.AUTH_PORT || '3080', 10);
 const UPSTREAM_HOST = process.env.UPSTREAM_HOST || 'deepseek-harness';
 const UPSTREAM_PORT = parseInt(process.env.UPSTREAM_PORT || '3080', 10);
 const DATA_DIR = process.env.AUTH_DATA_DIR || '/auth-data';
+const UPSTREAM_TOKEN_FILE = process.env.UPSTREAM_TOKEN_FILE || path.join(DATA_DIR, 'upstream-token');
 const SESSION_DAYS = 30;
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -180,6 +181,49 @@ async function handleAuth(req, res, url) {
   return sendJson(res, 404, { error: 'not found' });
 }
 
+// The upstream app has its own launch-token layer ("Connect to this Host").
+// The app entrypoint wrapper captures the per-process launch token into
+// UPSTREAM_TOKEN_FILE (shared volume, mode 600, never sent to the browser).
+// After ds-auth login we exchange it server-side for the app session cookie,
+// so the user lands straight in the app. Any failure falls back to plain
+// proxying (the upstream connect page), never to unauthenticated access:
+// this only runs for requests that already passed ds-auth.
+function upstreamToken() {
+  try {
+    const t = fs.readFileSync(UPSTREAM_TOKEN_FILE, 'utf8').trim();
+    return /^[A-Za-z0-9_-]{16,}$/.test(t) ? t : null;
+  } catch { return null; }
+}
+function upstreamGet(req, pathWithQuery) {
+  return new Promise(resolve => {
+    const headers = { ...req.headers };
+    delete headers['content-length'];
+    const up = http.request({ host: UPSTREAM_HOST, port: UPSTREAM_PORT,
+      method: 'GET', path: pathWithQuery, headers }, upRes => {
+      upRes.resume();
+      upRes.on('end', () => resolve(upRes));
+    });
+    up.on('error', () => resolve(null));
+    up.setTimeout(10000, () => { up.destroy(); resolve(null); });
+    up.end();
+  });
+}
+async function tryUpstreamExchange(req, res) {
+  const token = upstreamToken();
+  if (!token) return false;
+  // Probe first: only exchange when the app cookie is missing/invalid.
+  const probe = await upstreamGet(req, '/');
+  if (!probe || probe.statusCode !== 401) return false;
+  const exchanged = await upstreamGet(req, '/?token=' + encodeURIComponent(token));
+  const cookies = exchanged && exchanged.headers['set-cookie'];
+  if (!exchanged || exchanged.statusCode !== 303 || !cookies || !cookies.length) return false;
+  const secure = isHttps(req);
+  const out = cookies.map(c => (secure && !/;\s*Secure/i.test(c)) ? c + '; Secure' : c);
+  res.writeHead(302, { Location: '/', 'Cache-Control': 'no-store', 'Set-Cookie': out });
+  res.end();
+  return true;
+}
+
 function proxyHttp(req, res) {
   const headers = { ...req.headers };
   headers['x-forwarded-for'] = (req.headers['x-forwarded-for'] ? req.headers['x-forwarded-for'] + ', ' : '')
@@ -220,6 +264,9 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/login' || url.pathname === '/register') {
       res.writeHead(302, { Location: '/' });
       return res.end();
+    }
+    if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
+      if (await tryUpstreamExchange(req, res)) return;
     }
     return proxyHttp(req, res);
   } catch (e) {
